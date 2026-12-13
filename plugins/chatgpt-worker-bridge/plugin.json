@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "chatgpt-worker-bridge",
+  "version": "0.1.0",
+  "description": "Access a local ChatGPT Worker Bridge from Codex over MCP.",
+  "repository": "https://github.com/giaphudthw123-ctrl/chatgpt-worker-bridge",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ChatGPT Worker Bridge",
+        "shortDescription": "Send and track CWB requests from Codex.",
+        "category": "Productivity"
+      }
+    }
+  }
+}

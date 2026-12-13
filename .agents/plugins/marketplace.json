@@ -1,0 +1,20 @@
+{
+  "name": "cwb-local",
+  "interface": {
+    "displayName": "CWB Local"
+  },
+  "plugins": [
+    {
+      "name": "chatgpt-worker-bridge",
+      "source": {
+        "source": "local",
+        "path": "./plugins/chatgpt-worker-bridge"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

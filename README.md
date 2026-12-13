@@ -64,6 +64,31 @@ API cho phép tối đa 4 request đang chạy trên các phiên khác nhau theo
 
 Trạng thái, lịch sử và file nằm trong RAM của một tiến trình và mất khi server dừng. Chỉ request `completed` bổ sung lịch sử và công bố artifact. Mock tạo `mock-result.json` chứa thông tin kiểm thử và trả lại file đã nhận để kiểm tra round trip. Xem nội dung mẫu, ID artifact và lỗi bằng `result`.
 
+## Kết nối Codex qua MCP
+
+Plugin Codex cung cấp các tool MCP để kiểm tra provider, tạo và liệt kê phiên, gửi prompt, tiếp tục hội thoại, đọc trạng thái và kết quả, hủy request, và lấy thông tin bàn giao Manual. MCP dùng Local API của tiến trình CWB mà bạn đang chạy.
+
+Từ thư mục repo, cài CWB vào môi trường Python 3.12 trở lên. Đảm bảo `cwb-mcp` nằm trên PATH của tiến trình Codex.
+
+```sh
+python -m pip install '.[mcp]'
+codex plugin marketplace add "$PWD"
+codex plugin add chatgpt-worker-bridge@cwb-local
+```
+
+Khởi động `cwb serve --provider manual` ở terminal riêng rồi mở phiên Codex mới. Trong Codex, yêu cầu kiểm tra provider bằng tool `doctor` của CWB. Với Codex Desktop, có thể chọn **CWB Local** trong Plugins Directory sau khi thêm marketplace.
+
+Nếu bạn cài CWB trong virtualenv riêng hoặc chỉ muốn MCP, có thể bỏ qua marketplace và đăng ký executable theo đường dẫn tuyệt đối:
+
+```sh
+codex mcp add cwb -- /duong-dan/.venv/bin/cwb-mcp
+codex mcp list
+```
+
+Chọn một cách đăng ký để tránh hai bộ tool trùng nhau. MCP mặc định gọi `http://127.0.0.1:8765`. Khi dùng cổng khác, đặt `CWB_URL` cho tiến trình MCP, ví dụ thêm `--env CWB_URL=http://127.0.0.1:9000` trước dấu `--` trong lệnh `codex mcp add`. MCP chỉ kết nối API loopback trên cùng máy.
+
+Manual vẫn cần người dùng gửi và nhập kết quả từ ChatGPT App/Web. Dùng CLI để đính kèm file, tải artifact theo ID hoặc đọc SSE trực tiếp. Để thử MCP bằng dữ liệu mô phỏng, khởi động `cwb serve --provider mock`. Xem [tài liệu plugin Codex](https://developers.openai.com/codex/plugins/build) và [MCP trong Codex](https://developers.openai.com/codex/mcp).
+
 ## Dùng với ChatGPT App/Web
 
 Khởi động server bằng `cwb serve --provider manual`. Trong terminal khác:

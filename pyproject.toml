@@ -16,10 +16,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp>=1.13,<2"]
 test = ["pytest>=8,<10"]
 
 [project.scripts]
 cwb = "cwb.cli:main"
+cwb-mcp = "cwb.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["cwb"]
