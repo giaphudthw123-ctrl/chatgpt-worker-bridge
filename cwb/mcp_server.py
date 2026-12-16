@@ -32,9 +32,14 @@ def create_server(base_url: str):
         ),
     )
 
+    api_key = os.environ.get("CWB_API_KEY") or os.environ.get("API_KEY") or ""
+    default_headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
+
     async def request(method: str, path: str, body: dict | None = None):
         try:
-            async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=10) as client:
+            async with httpx.AsyncClient(
+                base_url=url, trust_env=False, timeout=10, headers=default_headers
+            ) as client:
                 response = await client.request(method, path, json=body)
                 response.raise_for_status()
                 return response.json()

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChatGPT Worker Bridge</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 14px;
+      width: 320px;
+      color: #111827;
+      background: #f9fafb;
+      font-size: 13px;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0 0 10px 0;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      gap: 8px;
+    }
+    .row:last-child {
+      margin-bottom: 0;
+    }
+    .label {
+      color: #4b5563;
+      font-weight: 500;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #ffffff;
+      background: #6b7280;
+    }
+    .badge-ok { background: #16a34a; }
+    .badge-warn { background: #d97706; }
+    .badge-err { background: #dc2626; }
+    .badge-busy { background: #2563eb; }
+    label.field {
+      display: block;
+      margin-bottom: 8px;
+    }
+    label.field span {
+      display: block;
+      margin-bottom: 4px;
+      color: #374151;
+      font-weight: 500;
+    }
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 8px 0;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    button {
+      flex: 1;
+      padding: 7px 10px;
+      border: none;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #saveBtn { background: #e5e7eb; color: #111827; }
+    #connectBtn { background: #16a34a; color: #ffffff; }
+    #disconnectBtn { background: #dc2626; color: #ffffff; }
+    .error-box {
+      color: #b91c1c;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 6px;
+      padding: 6px 8px;
+      margin-top: 8px;
+      font-size: 12px;
+      display: none;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <h1>ChatGPT Worker Bridge</h1>
+
+  <div class="card">
+    <div class="row">
+      <span class="label">Connection</span>
+      <span id="connBadge" class="badge">Disconnected</span>
+    </div>
+    <div class="row">
+      <span class="label">Page State</span>
+      <span id="pageBadge" class="badge">Ready</span>
+    </div>
+    <div class="row">
+      <span class="label">Worker ID</span>
+      <span id="workerId" class="mono">-</span>
+    </div>
+    <div class="row">
+      <span class="label">Active Request</span>
+      <span id="activeReq" class="mono">None</span>
+    </div>
+    <div id="errorBox" class="error-box"></div>
+  </div>
+
+  <div class="card">
+    <label class="field">
+      <span>Bridge WebSocket URL</span>
+      <input id="wsUrl" type="text" placeholder="ws://127.0.0.1:8765/ws/extension" />
+    </label>
+    <label class="field">
+      <span>Extension Token (optional)</span>
+      <input id="token" type="password" placeholder="Matches CWB_EXTENSION_TOKEN" />
+    </label>
+    <label class="checkbox-row">
+      <input id="autoConnect" type="checkbox" />
+      <span>Auto-connect on browser startup</span>
+    </label>
+    <div class="actions">
+      <button id="saveBtn" type="button">Save</button>
+      <button id="connectBtn" type="button">Connect</button>
+      <button id="disconnectBtn" type="button">Disconnect</button>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

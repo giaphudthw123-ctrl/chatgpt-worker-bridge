@@ -2,19 +2,34 @@ import asyncio
 import base64
 import binascii
 import json
+import time
 from contextlib import asynccontextmanager
 from typing import Annotated
 from urllib.parse import quote
+from uuid import uuid4
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request as FastAPIRequest, WebSocket
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .bridge import TERMINAL, Bridge, Job, Session
+from .config import Settings
+from .extension_provider import ExtensionWebSocketProvider
+from .logging_config import request_id_var
 from .manual import Handoff, ManualProvider
+from .openai_api import (
+    API_VERSION,
+    check_bearer_auth,
+    create_openai_router,
+    openai_error_response,
+)
 from .provider import File, Message, MockProvider, Provider, ProviderError
+from .ratelimit import SlidingWindowRateLimiter, client_ip_for, rate_limit_exceeded_response
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 4
@@ -92,34 +107,122 @@ async def stream_events(job: Job, cursor: int):
             yield ": heartbeat\n\n"
 
 
-def create_app(provider: Provider | None = None, max_concurrent: int = 4) -> FastAPI:
+def create_app(
+    provider: Provider | None = None,
+    max_concurrent: int = 4,
+    settings: Settings | None = None,
+) -> FastAPI:
     if max_concurrent < 1:
         raise ValueError("max_concurrent must be positive")
+    active_settings = Settings(_env_file=None) if settings is None else settings
     bridge = Bridge(MockProvider() if provider is None else provider, max_concurrent)
+    started_at = time.monotonic()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         yield
         await bridge.close()
 
-    app = FastAPI(title="ChatGPT Worker Bridge", version="0.1.0", lifespan=lifespan)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app = FastAPI(title="ChatGPT Worker Bridge", version=API_VERSION, lifespan=lifespan)
+
+    if active_settings.rate_limit_enabled:
+        limiter = SlidingWindowRateLimiter(
+            window_ms=active_settings.rate_limit_window_ms,
+            max_requests=active_settings.rate_limit_max_requests,
+        )
+
+        @app.middleware("http")
+        async def rate_limit_middleware(request: FastAPIRequest, call_next):
+            if request.url.path == "/health":
+                return await call_next(request)
+            result = limiter.check(client_ip_for(request))
+            if not result.allowed:
+                return rate_limit_exceeded_response(result)
+            response = await call_next(request)
+            response.headers["X-RateLimit-Limit"] = str(result.limit)
+            response.headers["X-RateLimit-Remaining"] = str(result.remaining)
+            return response
+
+    normalized_api_key = active_settings.api_key.strip()
+    if normalized_api_key:
+        @app.middleware("http")
+        async def bearer_auth_middleware(request: FastAPIRequest, call_next):
+            if request.method == "OPTIONS" or request.url.path == "/health":
+                return await call_next(request)
+            if active_settings.auth_all_endpoints or request.url.path.startswith("/v1/"):
+                auth_err = check_bearer_auth(request, normalized_api_key)
+                if auth_err is not None:
+                    return auth_err
+            return await call_next(request)
 
     @app.middleware("http")
-    async def local_client_only(request, call_next):
-        origin = request.headers.get("origin")
-        accepted = f"{request.url.scheme}://{request.headers.get('host')}"
-        if origin is not None and origin != accepted:
-            return JSONResponse({"detail": "Cross-origin requests are disabled."}, status_code=403)
-        return await call_next(request)
+    async def request_id_middleware(request: FastAPIRequest, call_next):
+        raw_id = (request.headers.get("x-request-id") or "").strip()
+        if 1 <= len(raw_id) <= 128 and all(33 <= ord(ch) <= 126 for ch in raw_id):
+            req_id = raw_id
+        else:
+            req_id = uuid4().hex
+        token = request_id_var.set(req_id)
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
+        response.headers["X-Request-ID"] = req_id
+        return response
+
+    if active_settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=active_settings.cors_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+            allow_headers=["*"],
+        )
+    else:
+        @app.middleware("http")
+        async def local_client_only(request: FastAPIRequest, call_next):
+            origin = request.headers.get("origin")
+            accepted = f"{request.url.scheme}://{request.headers.get('host')}"
+            if origin is not None and origin != accepted:
+                return JSONResponse({"detail": "Cross-origin requests are disabled."}, status_code=403)
+            return await call_next(request)
+
+    allowed_hosts = active_settings.allowed_hosts or ["localhost", "127.0.0.1"]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(_request, exc):
+    async def validation_error(request: FastAPIRequest, exc: RequestValidationError):
         errors = [
             {"loc": item["loc"], "msg": item["msg"], "type": item["type"]}
             for item in exc.errors()
         ]
+        if request.url.path.startswith("/v1/"):
+            first_msg = errors[0]["msg"] if errors else "Invalid request payload."
+            first_loc = ".".join(str(p) for p in errors[0]["loc"]) if errors else None
+            return openai_error_response(
+                400,
+                first_msg,
+                "invalid_request_error",
+                code="invalid_request",
+                param=first_loc,
+            )
         return JSONResponse({"detail": errors}, status_code=422)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def custom_http_exception_handler(request: FastAPIRequest, exc: StarletteHTTPException):
+        if request.url.path.startswith("/v1/"):
+            error_type = "invalid_request_error" if exc.status_code < 500 else "api_error"
+            code = "not_found" if exc.status_code == 404 else None
+            return openai_error_response(
+                exc.status_code,
+                str(exc.detail),
+                error_type,
+                code=code,
+                headers=dict(exc.headers) if exc.headers else None,
+            )
+        return await http_exception_handler(request, exc)
+
+    app.include_router(create_openai_router(bridge, active_settings, started_at))
 
     def session_for(session_id: str) -> Session:
         session = bridge.sessions.get(session_id)
@@ -155,7 +258,7 @@ def create_app(provider: Provider | None = None, max_concurrent: int = 4) -> Fas
 
     @app.get("/doctor")
     async def doctor():
-        return {
+        payload: dict[str, object] = {
             "status": "ok",
             "provider": bridge.provider.name,
             "models": bridge.provider.models,
@@ -163,6 +266,10 @@ def create_app(provider: Provider | None = None, max_concurrent: int = 4) -> Fas
             "manual_handoff": isinstance(bridge.provider, ManualProvider),
             "max_concurrent": bridge.max_concurrent,
         }
+        status_hook = getattr(bridge.provider, "status", None)
+        if callable(status_hook):
+            payload["provider_status"] = status_hook()
+        return payload
 
     @app.post("/sessions", status_code=201)
     async def new_session():
@@ -240,5 +347,13 @@ def create_app(provider: Provider | None = None, max_concurrent: int = 4) -> Fas
         if file is None:
             raise HTTPException(404, "Artifact not found.")
         return file_response(file)
+
+    @app.websocket("/ws/extension")
+    async def extension_websocket(websocket: WebSocket):
+        if not isinstance(bridge.provider, ExtensionWebSocketProvider):
+            await websocket.accept()
+            await websocket.close(code=4404, reason="Extension provider is not active.")
+            return
+        await bridge.provider.handle_websocket(websocket)
 
     return app

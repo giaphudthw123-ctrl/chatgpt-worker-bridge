@@ -77,12 +77,18 @@ class Bridge:
         self.sessions[session.id] = session
         return session
 
+    def _supports_model(self, model: str) -> bool:
+        hook = getattr(self.provider, "supports_model", None)
+        if callable(hook):
+            return bool(hook(model))
+        return model in self.provider.models
+
     def submit(self, session: Session, message: Message, model: str, timeout: float) -> Job:
         if session.active and not session.active.done():
             raise ProviderError("session_busy", "This session already has an active request.")
         if len(self.running) >= self.max_concurrent:
             raise ProviderError("bridge_busy", "The bridge reached its concurrent request limit.", 1)
-        if model not in self.provider.models:
+        if not self._supports_model(model):
             raise ProviderError("unsupported", f"Model preference {model!r} is unavailable.")
         if message.files and not self.provider.supports_files:
             raise ProviderError("unsupported", "This provider does not accept files.")
@@ -97,6 +103,18 @@ class Bridge:
         self.running[request.request_id] = task
         task.add_done_callback(lambda _: self.running.pop(request.request_id, None))
         return job
+
+    def remove_session(self, session_id: str) -> None:
+        session = self.sessions.pop(session_id, None)
+        if session is None:
+            return
+        for request_id in session.request_ids:
+            task = self.running.get(request_id)
+            if task is None or task.done():
+                self.running.pop(request_id, None)
+                self.jobs.pop(request_id, None)
+            else:
+                task.add_done_callback(lambda _, rid=request_id: self.jobs.pop(rid, None))
 
     async def run(self, session: Session, job: Job, request: Request, timeout: float) -> None:
         job.set_status("running")
@@ -133,6 +151,8 @@ class Bridge:
                 job.artifacts = artifacts
                 session.history.append(Turn(request.message, job.reply))
                 job.set_status("completed")
+        finally:
+            self.running.pop(request.request_id, None)
 
     def fail(self, job: Job, code: str, message: str, retry_after: int | None = None) -> None:
         if job.status != "cancelled":
@@ -146,10 +166,15 @@ class Bridge:
     def cancel(self, job: Job) -> None:
         if job.status not in TERMINAL:
             self.mark_cancelled(job)
-            self.running[job.request_id].cancel()
+            task = self.running.get(job.request_id)
+            if task is not None:
+                task.cancel()
 
     async def close(self) -> None:
         tasks = list(self.running.values())
         for request_id in list(self.running):
             self.cancel(self.jobs[request_id])
         await asyncio.gather(*tasks, return_exceptions=True)
+        aclose = getattr(self.provider, "aclose", None)
+        if callable(aclose):
+            await aclose()

@@ -4,15 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chatgpt-worker-bridge"
-version = "0.1.0"
-description = "Local asynchronous bridge for Codex"
+version = "0.2.0"
+description = "Local asynchronous bridge for Codex and OpenAI-compatible clients"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115,<1",
     "httpx>=0.27,<1",
     "pydantic>=2.8,<3",
+    "pydantic-settings>=2.4,<3",
     "uvicorn>=0.30,<1",
+    "websockets>=12,<16",
 ]
 
 [project.optional-dependencies]
