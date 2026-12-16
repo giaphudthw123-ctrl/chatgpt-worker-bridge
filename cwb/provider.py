@@ -54,6 +54,13 @@ class MockProvider:
     models = ("default", "instant")
     supports_files = True
 
+    def status(self) -> dict[str, object]:
+        return {
+            "ready": True,
+            "provider": self.name,
+            "models": list(self.models),
+        }
+
     async def stream(self, request: Request) -> AsyncGenerator[str | File, None]:
         message = request.message
         previous = [turn.message.prompt for turn in request.history]

@@ -11,7 +11,11 @@ import uvicorn
 
 from .api import MAX_FILE_BYTES, MAX_FILES, create_app
 from .bridge import TERMINAL
+from .config import load_settings
+from .extension_provider import ExtensionWebSocketProvider
+from .logging_config import configure_logging
 from .manual import ManualProvider
+from .openai_provider import OpenAIUpstreamProvider
 
 DEFAULT_URL = "http://127.0.0.1:8765"
 
@@ -22,9 +26,11 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
 
     serve = commands.add_parser("serve", help="Start the local API.")
-    serve.add_argument("--provider", choices=("mock", "manual"), default="mock")
-    serve.add_argument("--port", type=int, default=8765)
-    serve.add_argument("--max-concurrent", type=int, default=4)
+    serve.add_argument("--provider", choices=("mock", "manual", "openai", "extension"), default=None)
+    serve.add_argument("--host", default=None)
+    serve.add_argument("--port", type=int, default=None)
+    serve.add_argument("--max-concurrent", type=int, default=None)
+    serve.add_argument("--env-file", type=Path, default=None)
 
     commands.add_parser("new", help="Create an independent session.")
     commands.add_parser("list", help="List sessions and request IDs.")
@@ -176,12 +182,37 @@ def run(client: httpx.Client, args: argparse.Namespace) -> int:
 def main() -> int:
     args = parser().parse_args()
     if args.command == "serve":
-        if not 1 <= args.port <= 65535 or args.max_concurrent < 1:
+        try:
+            settings = load_settings(args.env_file)
+        except Exception as exc:
+            print(f"cwb: invalid configuration: {exc}", file=sys.stderr)
+            return 2
+
+        provider_name = (args.provider or settings.provider or "mock").strip().lower()
+        host = args.host if args.host is not None else settings.host
+        port = args.port if args.port is not None else settings.port
+        max_concurrent = args.max_concurrent if args.max_concurrent is not None else settings.max_concurrent
+
+        if not 1 <= port <= 65535 or max_concurrent < 1:
             print("cwb: use a valid port and a positive concurrency limit.", file=sys.stderr)
             return 2
-        provider = ManualProvider() if args.provider == "manual" else None
-        app = create_app(provider=provider, max_concurrent=args.max_concurrent)
-        uvicorn.run(app, host="127.0.0.1", port=args.port)
+
+        configure_logging(settings.log_level, settings.effective_log_format)
+
+        if provider_name == "manual":
+            provider = ManualProvider()
+        elif provider_name == "openai":
+            provider = OpenAIUpstreamProvider.from_settings(settings)
+        elif provider_name == "extension":
+            provider = ExtensionWebSocketProvider.from_settings(settings)
+        elif provider_name == "mock":
+            provider = None
+        else:
+            print(f"cwb: unknown provider {provider_name!r}.", file=sys.stderr)
+            return 2
+
+        app = create_app(provider=provider, max_concurrent=max_concurrent, settings=settings)
+        uvicorn.run(app, host=host, port=port)
         return 0
 
     try:
